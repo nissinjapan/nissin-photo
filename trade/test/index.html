@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>写真をお送りください｜ニッシンジャパン</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:16px;background:#f6f7f9;color:#222;font-size:17px}
+.brand{font-weight:bold;color:#0b5cad;font-size:13px;letter-spacing:.08em}
+h1{font-size:20px;margin:4px 0 8px}
+.hint{color:#555;font-size:14px;margin:6px 0 10px}
+.slot{background:#fff;border:2px dashed #bbb;border-radius:10px;padding:10px;margin-top:12px}
+.slot.done{border:2px solid #2e7d32}
+.lbl{font-weight:bold}
+.slot img{display:none;width:100%;max-height:220px;object-fit:contain;border-radius:8px;margin-top:8px;background:#eee}
+.cam{display:block;background:#1565c0;color:#fff;border-radius:10px;padding:14px 0;text-align:center;font-weight:bold;font-size:18px;margin-top:8px}
+.cam input{display:none}
+.st{margin-top:6px;font-size:15px}
+.err{color:#c62828;font-weight:bold}
+.ok{color:#2e7d32;font-weight:bold}
+</style></head>
+<body>
+<div class="brand">NISSIN JAPAN</div>
+<div id="app"><p>読み込んでいます…</p></div>
+<script>
+(function(){
+// 写真の受け取り口（申込ページ＝Apps Script の Web アプリの /exec の URL）。公開前に実際の URL に置き換える
+var API='https://script.google.com/macros/s/AKfycbxshcXiFq7dp4WqdxJ1YMnKLZZqsSwVC74wKaWmlleDEXhBUp-t48IYASW1oDXAx0tI/exec';
+var app=document.getElementById('app');
+var T=(new URLSearchParams(location.search).get('t')||'').trim();
+
+// ログイン情報を付けず（credentials なし）、単純な POST（text/plain）で送る。
+// こうすると、スマホがどの Google アカウントでログインしていても関係なく動く。
+function call(body){
+  return fetch(API,{method:'POST',body:JSON.stringify(body),headers:{'Content-Type':'text/plain;charset=utf-8'},credentials:'omit',redirect:'follow'})
+    .then(function(r){return r.json();});
+}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]});}
+if(!/^[0-9a-f-]{36}$/.test(T)){
+  app.innerHTML='<h1>写真をお送りください</h1><p class="err">QRコードを読み直してください（リンクが正しくありません）。</p>';
+  return;
+}
+call({a:'info',t:T}).then(function(r){
+  if(!r||!r.ok){
+    app.innerHTML='<h1>写真をお送りください</h1><p class="err">'+esc((r&&r.message)||'このQRコードは使えません。')+'</p><p>パソコンの画面で、もう一度QRコードを出して読み取ってください。</p>';
+    return;
+  }
+  build(r.labels,r.done||[]);
+}).catch(function(){
+  app.innerHTML='<h1>写真をお送りください</h1><p class="err">通信できませんでした。電波の良いところで、もう一度開いてください。</p>';
+});
+
+function build(labels,done){
+  var h='<h1>写真をお送りください</h1><div class="hint">「撮る」を押すとカメラが起動します。撮るとすぐ送られ、パソコンの画面に入ります。</div>';
+  labels.forEach(function(lb,i){
+    var d=done.indexOf(i)>=0;
+    h+='<div class="slot'+(d?' done':'')+'" id="s'+i+'"><div class="lbl">'+(i+1)+'. '+esc(lb)+'</div><img id="p'+i+'" alt=""><label class="cam"><input type="file" accept="image/*" capture="environment" data-i="'+i+'"><span id="b'+i+'">'+(d?'撮り直す':'撮る')+'</span></label><div class="st" id="t'+i+'">'+(d?'✓ 送信済み':'')+'</div></div>';
+  });
+  h+='<p id="end" class="hint"></p>';
+  app.innerHTML=h;
+  var ins=app.querySelectorAll('input[type=file]');
+  for(var k=0;k<ins.length;k++)ins[k].addEventListener('change',onPick);
+  check();
+}
+function check(){
+  var s=app.querySelectorAll('.st'),ok=0;
+  for(var i=0;i<s.length;i++)if(/^✓/.test(s[i].textContent))ok++;
+  document.getElementById('end').textContent=(s.length&&ok>=s.length)?'すべて送れました。パソコンの画面にお戻りください。':'';
+}
+function shrink(file,max,q,cb,fail){
+  var img=new Image(),u=URL.createObjectURL(file);
+  img.onload=function(){
+    var w=img.naturalWidth,h=img.naturalHeight,r=Math.min(1,max/Math.max(w,h));
+    var c=document.createElement('canvas');c.width=Math.round(w*r);c.height=Math.round(h*r);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    var tr=Math.min(1,160/Math.max(w,h)),t=document.createElement('canvas');t.width=Math.round(w*tr);t.height=Math.round(h*tr);
+    t.getContext('2d').drawImage(img,0,0,t.width,t.height);
+    URL.revokeObjectURL(u);
+    cb(c.toDataURL('image/jpeg',q),t.toDataURL('image/jpeg',0.5));
+  };
+  img.onerror=function(){fail();};
+  img.src=u;
+}
+function onPick(ev){
+  var i=Number(ev.target.getAttribute('data-i')),f=ev.target.files&&ev.target.files[0];
+  ev.target.value='';
+  if(!f)return;
+  var st=document.getElementById('t'+i),box=document.getElementById('s'+i);
+  st.className='st';st.textContent='送っています…';box.className='slot';
+  shrink(f,1600,0.75,function(url,th){
+    var p=document.getElementById('p'+i);p.src=url;p.style.display='block';
+    call({a:'upload',t:T,i:i,name:'photo'+(i+1)+'.jpg',mime:'image/jpeg',data:url.split(',')[1],th:th}).then(function(r){
+      if(r&&r.ok){st.className='st ok';st.textContent='✓ 送信済み';box.className='slot done';document.getElementById('b'+i).textContent='撮り直す';}
+      else{st.className='st err';st.textContent=(r&&r.message)||'送れませんでした。もう一度「撮る」を押してください。';}
+      check();
+    }).catch(function(){st.className='st err';st.textContent='通信できませんでした。もう一度「撮る」を押してください。';});
+  },function(){st.className='st err';st.textContent='写真を読めませんでした。もう一度撮ってください。';});
+}
+})();
+</script>
+</body></html>
