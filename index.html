@@ -16,6 +16,7 @@ h1{font-size:20px;margin:0 0 4px}
 .slot .req{color:#c62828;font-size:13px}
 .cam{display:block;background:#1565c0;color:#fff;border-radius:8px;padding:12px 0;margin-top:6px;font-weight:bold}
 .cam input{display:none}
+.cam.pick{background:#546e7a;margin-top:4px;font-size:13px;white-space:nowrap}
 #send{width:100%;margin-top:16px;padding:16px 0;font-size:19px;font-weight:bold;border:0;border-radius:10px;background:#2e7d32;color:#fff}
 #send:disabled{background:#aaa}
 #msg{margin-top:12px;font-size:16px}
@@ -28,7 +29,7 @@ h1{font-size:20px;margin:0 0 4px}
 (function(){
 // 写真の受け取り口（Apps Script の Web アプリの /exec の URL）。公開前に実際の URL に置き換える
 var API='https://script.google.com/macros/s/AKfycbzUAc7oE4eK2BefCmxklVseWLal-k5IAXl7JxrP2jhKmb62q5sj0QusSPclIJDRV1oQ/exec';
-var NAMES=['1面（表）','2面（裏）','3面','4面'];
+var FACES=[]; // R293：まだ写真が入っていない面（受け取り口が返す）。撮った写真はここに足す
 var app=document.getElementById('app');
 var T=(new URLSearchParams(location.search).get('t')||'').trim();
 var shots=[null,null,null,null], thumbs=[null,null,null,null];
@@ -50,17 +51,24 @@ call({a:'check',t:T}).then(function(r){
     app.innerHTML='<h1>受け入れ写真</h1><p class="err">このQRコードは使えません（期限切れか、まちがったコードです）。</p><p>PCのポータルで、もう一度「写真を撮る」を押して、新しいQRコードを読んでください。</p>';
     return;
   }
-  build(r.no,r.left);
+  build(r.no,r.left,r.free);
 }).catch(function(){
   app.innerHTML='<h1>受け入れ写真</h1><p class="err">通信できませんでした。電波の良いところで、もう一度開いてください。</p>';
 });
 
-function build(no,left){
-  var h='<h1>受け入れ写真</h1><div class="no">'+esc(no)+'</div><div class="sub">あと約'+left+'分使えます。2枚以上撮ってから「送る」を押してください。</div><div class="grid">';
-  for(var i=0;i<4;i++){
-    h+='<div class="slot" id="s'+i+'"><div class="lbl">'+NAMES[i]+(i<2?' <span class="req">必須</span>':'')+'</div><img id="p'+i+'"><label class="cam"><input type="file" accept="image/*" capture="environment" data-i="'+i+'"><span id="b'+i+'">撮る</span></label></div>';
+function build(no,left,free){
+  FACES=free||[1,2,3,4];
+  shots=[null,null,null,null];thumbs=[null,null,null,null];
+  var head='<h1>受け入れ写真（追加）</h1><div class="no">'+esc(no)+'</div>';
+  if(!FACES.length){
+    app.innerHTML=head+'<p class="err">写真は4枚入っていて、これ以上追加できません。</p><p>撮り直すときは、PCのポータルで写真を「削除」してから、このページを読み込み直してください。</p><div id="msg"></div>';
+    return;
   }
-  h+='</div><button id="send" disabled>送る（あと2枚）</button><div id="msg"></div>';
+  var h=head+'<div class="sub">あと約'+left+'分使えます。ここは<b>追加する写真</b>を送る画面です（登録済みの写真は表示されません）。その場で撮るか、スマホの中の写真を選べます。1枚から送れます。あと'+FACES.length+'枚まで追加できます。</div><div class="grid">';
+  for(var i=0;i<FACES.length;i++){
+    h+='<div class="slot" id="s'+i+'"><div class="lbl">追加する写真 '+(i+1)+'</div><img id="p'+i+'"><label class="cam"><input type="file" accept="image/*" capture="environment" data-i="'+i+'"><span id="b'+i+'">撮る</span></label><label class="cam pick"><input type="file" accept="image/*" data-i="'+i+'"><span id="g'+i+'">スマホの写真を選ぶ</span></label></div>';
+  }
+  h+='</div><button id="send" disabled>送る</button><div id="msg"></div>';
   app.innerHTML=h;
   var ins=app.querySelectorAll('input[type=file]');
   for(var k=0;k<ins.length;k++)ins[k].addEventListener('change',onPick);
@@ -75,6 +83,7 @@ function onPick(ev){
     var p=document.getElementById('p'+i);p.src=url;p.style.display='block';
     document.getElementById('s'+i).className='slot done';
     document.getElementById('b'+i).textContent='撮り直す';
+    document.getElementById('g'+i).textContent='選び直す';
     refresh();
   });
   ev.target.value='';
@@ -90,14 +99,14 @@ function shrink(file,max,q,cb){
     URL.revokeObjectURL(u);
     cb(c.toDataURL('image/jpeg',q),t.toDataURL('image/jpeg',0.6));
   };
-  img.onerror=function(){msg('写真を読めませんでした。もう一度撮ってください。',true);};
+  img.onerror=function(){msg('写真を読めませんでした。もう一度撮るか、別の写真を選んでください。',true);};
   img.src=u;
 }
 function count(){var c=0;for(var i=0;i<4;i++)if(shots[i])c++;return c;}
 function refresh(){
   var b=document.getElementById('send'),c=count();
-  b.disabled=(c<2);
-  b.textContent=c<2?('送る（あと'+(2-c)+'枚）'):('送る（'+c+'枚）');
+  b.disabled=(c<1);
+  b.textContent=c<1?'送る':('送る（'+c+'枚）');
 }
 function send(){
   var list=[];for(var i=0;i<4;i++)if(shots[i])list.push(i);
@@ -106,7 +115,7 @@ function send(){
   msg('送っています…（'+list.length+'枚を同時に送ります）',false);
   call({a:'notice',t:T,n:list.length}).catch(function(){}); // PC に「受信中」を出す
   list.forEach(function(i){
-    call({a:'upload',t:T,face:i+1,data:shots[i],thumb:thumbs[i]})
+    call({a:'upload',t:T,face:FACES[i],data:shots[i],thumb:thumbs[i]})
       .then(function(r){
         if(r&&r.ok){done++;shots[i]=null;thumbs[i]=null;}
         else bad=(r&&r.error)||'送れませんでした。';
@@ -118,8 +127,15 @@ function send(){
     left--;
     if(left>0){if(!bad)msg('送っています… '+done+'/'+list.length+'枚',false);return;}
     if(bad){msg('送れなかった写真があります：'+bad+'（送れたのは'+done+'枚）。「送る」をもう一度押してください。',true);b.disabled=false;b.textContent='送れなかった写真を送り直す';return;}
-    msg('送りました（'+done+'枚）。PCの画面に小さい写真が出ます。足りないときは、撮り足して、もう一度送れます。',false);
+    var ok='送りました（'+done+'枚）。PCの画面に小さい写真が出ます。';
+    msg(ok,false);
     b.textContent='送りました';
+    // R293：続けて追加できるように、空いている面を読み直して画面を作り直す
+    call({a:'check',t:T}).then(function(r){
+      if(!r||!r.ok||!r.free)return;
+      build(r.no,r.left,r.free);
+      msg(ok+(r.free.length?'続けて追加できます。':''),false);
+    }).catch(function(){});
   }
 }
 })();
