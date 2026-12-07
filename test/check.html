@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>動作チェックシート</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:16px;background:#f6f7f9;color:#222;font-size:17px}
+h1{font-size:20px;margin:0 0 4px}
+.no{font-size:26px;font-weight:bold;margin:4px 0 2px}
+.sub{color:#666;font-size:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.slot{background:#fff;border:2px dashed #bbb;border-radius:10px;padding:8px;text-align:center;min-height:150px;display:flex;flex-direction:column;justify-content:space-between}
+.slot.done{border:2px solid #2e7d32}
+.slot img{width:100%;height:110px;object-fit:contain;border-radius:6px;display:none}
+.slot .lbl{font-weight:bold;margin-bottom:4px}
+.cam{display:block;background:#1565c0;color:#fff;border-radius:8px;padding:12px 0;margin-top:6px;font-weight:bold}
+.cam input{display:none}
+.cam.pick{background:#546e7a;margin-top:4px;font-size:13px;white-space:nowrap}
+#send{width:100%;margin-top:16px;padding:16px 0;font-size:19px;font-weight:bold;border:0;border-radius:10px;background:#2e7d32;color:#fff}
+#send:disabled{background:#aaa}
+#msg{margin-top:12px;font-size:16px}
+.err{color:#c62828;font-weight:bold}
+.ok{color:#2e7d32;font-weight:bold}
+</style></head>
+<body>
+<div id="app"><p>読み込んでいます…</p></div>
+<script>
+(function(){
+// 写真の受け取り口（撮影アプリの Web アプリの /exec）
+var API='https://script.google.com/macros/s/AKfycbyYWCDtQPG8iuKHAnC-X1m-_B4z5G4Ld2ZEKU9SAbVzost072O4ggfzQeXVJipeBOYu/exec';
+var app=document.getElementById('app');
+var T=(new URLSearchParams(location.search).get('t')||'').trim();
+var shots=[], N=0;
+
+// ログイン情報を付けない単純な POST（スマホがどの Google アカウントでも動くように）
+function call(body){
+  return fetch(API,{method:'POST',body:JSON.stringify(body),headers:{'Content-Type':'text/plain;charset=utf-8'},credentials:'omit',redirect:'follow'})
+    .then(function(r){return r.json();});
+}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function msg(s,err){var m=document.getElementById('msg');if(!m)return;m.className=err?'err':'ok';m.textContent=s;}
+function stop(text){app.innerHTML='<h1>動作チェックシート</h1><p class="err">'+esc(text)+'</p>';}
+
+if(!/^[0-9a-f-]{36}$/.test(T)){stop('QRコードを読み直してください（リンクが正しくありません）。');return;}
+load('');
+
+function load(done){
+  call({a:'cs_check',t:T}).then(function(r){
+    if(!r||!r.ok){stop((r&&r.error)||'このQRコードは使えません（期限切れか、まちがったコードです）。PCの画面で、もう一度QRコードを出してください。');return;}
+    build(r);
+    if(done)msg(done,false);
+  }).catch(function(){if(!done)stop('通信できませんでした。電波の良いところで、もう一度開いてください。');});
+}
+
+function build(r){
+  N=Number(r.remain)||0;
+  shots=[];
+  var head='<h1>動作チェックシート</h1><div class="no">'+esc(r.no)+'</div>';
+  if(N<1){
+    app.innerHTML=head+'<p class="sub">このQRコードで送れる4枚は、送り終わりました。足りないときは、PCの画面でもう一度QRコードを出してください。</p><div id="msg"></div>';
+    return;
+  }
+  var h=head+'<div class="sub">あと約'+esc(r.left)+'分使えます。紙のチェックシートの全体が入り、文字が読めるように撮ってください。1枚から送れます（あと'+N+'枚まで）。</div><div class="grid">';
+  for(var i=0;i<N;i++){
+    shots.push(null);
+    h+='<div class="slot" id="s'+i+'"><div class="lbl">'+(i+1)+'枚目</div><img id="p'+i+'" alt=""><label class="cam"><input type="file" accept="image/*" capture="environment" data-i="'+i+'"><span id="b'+i+'">撮る</span></label><label class="cam pick"><input type="file" accept="image/*" data-i="'+i+'"><span id="g'+i+'">スマホの写真を選ぶ</span></label></div>';
+  }
+  app.innerHTML=h+'</div><button id="send" disabled>送る</button><div id="msg"></div>';
+  var ins=app.querySelectorAll('input[type=file]');
+  for(var k=0;k<ins.length;k++)ins[k].addEventListener('change',onPick);
+  document.getElementById('send').addEventListener('click',send);
+}
+
+function onPick(ev){
+  var i=Number(ev.target.getAttribute('data-i')),f=ev.target.files&&ev.target.files[0];
+  if(!f)return;
+  shrink(f,function(url){
+    shots[i]=url;
+    var p=document.getElementById('p'+i);p.src=url;p.style.display='block';
+    document.getElementById('s'+i).className='slot done';
+    document.getElementById('b'+i).textContent='撮り直す';
+    document.getElementById('g'+i).textContent='選び直す';
+    refresh();
+  });
+  ev.target.value='';
+}
+// 文字が読めるように、長い辺 2200 までにする
+function shrink(file,cb){
+  var img=new Image(),u=URL.createObjectURL(file);
+  img.onload=function(){
+    var w=img.naturalWidth,h=img.naturalHeight,r=Math.min(1,2200/Math.max(w,h));
+    var c=document.createElement('canvas');c.width=Math.round(w*r);c.height=Math.round(h*r);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    URL.revokeObjectURL(u);
+    cb(c.toDataURL('image/jpeg',0.8));
+  };
+  img.onerror=function(){msg('写真を読めませんでした。もう一度撮るか、別の写真を選んでください。',true);};
+  img.src=u;
+}
+function picked(){var a=[];for(var i=0;i<shots.length;i++)if(shots[i])a.push(i);return a;}
+function refresh(){
+  var b=document.getElementById('send'),c=picked().length;
+  b.disabled=(c<1);
+  b.textContent=c<1?'送る':('送る（'+c+'枚）');
+}
+// 1枚ずつ順に送る
+function send(){
+  var list=picked(),b=document.getElementById('send'),done=0;
+  b.disabled=true;
+  (function next(){
+    if(done>=list.length){load('送りました（'+done+'枚）。PCの画面にファイルが出ます。');return;}
+    msg('送っています… '+(done+1)+'/'+list.length+'枚（閉じないでください）',false);
+    var i=list[done];
+    call({a:'cs_upload',t:T,data:shots[i]}).then(function(r){
+      if(r&&r.ok){shots[i]=null;done++;next();return;}
+      msg('送れませんでした：'+((r&&r.error)||'')+'（送れたのは'+done+'枚）',true);refresh();
+    }).catch(function(){
+      msg('通信できませんでした。送れている場合があります。PCの画面で枚数を確かめてから、送り直してください。',true);refresh();
+    });
+  })();
+}
+})();
+</script>
+</body></html>
